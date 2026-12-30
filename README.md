@@ -1,11 +1,28 @@
-<div align="center">
+# Smart Payment Voice Alert (स्मार्ट पेमेंट वॉइस अलर्ट)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Android UPI & Bank Payment Voice Speaker Application built using Kotlin and Jetpack Compose.
 
-  <h1>Built with AI Studio</h2>
+## 🌟 मुख्य विशेषताएँ (Features)
+- 🔊 **ऑटोमैटिक पेमेंट वॉइस अलर्ट**: Google Pay, PhonePe, Paytm, BHIM आदि से आने वाले वास्तविक पेमेंट को बैकग्राउंड में डिटेक्ट कर आवाज़ से घोषणा करता है (जैसे: *"आपको राहुल कुमार से 500 रुपये प्राप्त हुए"*).
+- 🇮🇳 **हिंदी और अंग्रेज़ी सपोर्ट**: ग्लोबल लैंग्वेज टॉगल और डिवाइस लोकैल के आधार पर स्वतः भाषा पहचान (Auto-detect).
+- 🌙 **डार्क और लाइट मोड थीम**: रात के समय बिना आँखों पर तनाव के लेन-देन देखने के लिए विशेष Material 3 डार्क थीम.
+- ⚡ **स्पीच स्पीड कंट्रोलर**: बोलने की गति 0.5x से 2.0x तक बदलने के लिए स्लाइडर और त्वरित प्रीसेट (0.8x, 1.0x, 1.2x, 1.5x, 2.0x).
+- 📊 **7 दिनों का इनकम ट्रेंड चार्ट**: पिछले 7 दिनों के कलेक्शन और आय के रुझान को देखने के लिए इंटरैक्टिव बार चार्ट.
+- 🔍 **ट्रांज़ैक्शन सर्च और इतिहास**: ग्राहक के नाम या ट्रांज़ैक्शन आईडी (`#ID` / `TXN-ID`) से तुरंत सर्च करने की सुविधा.
+- 🧪 **सिम्युलेटर और टेस्ट साउंड**: बिना असली ट्रांज़ैक्शन के कस्टम अमाउंट दर्ज कर टेस्ट पेमेंट और आवाज़ जाँचने की सुविधा (स्पष्ट TEST बैज के साथ).
+- 🛡️ **सुरक्षा और गोपनीयता**: कोई UPI PIN, OTP या बैंक पासवर्ड नहीं मांगा जाता.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## 🛠️ तकनीकी संरचना (Tech Stack)
+- **Language**: Kotlin
+- **UI Toolkit**: Jetpack Compose (Material 3)
+- **Architecture**: MVVM (Model-View-ViewModel) + StateFlow
+- **Database**: Room Database (SQLite)
+- **Voice Engine**: Android TextToSpeech (TTS)
+- **Background Listener**: Android `NotificationListenerService`
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## 🚀 Android Studio में कैसे चलाएँ (How to Run)
+1. इस प्रोजेक्ट को डाउनलोड/क्लोन करें.
+2. **Android Studio** खोलें और `Open` पर क्लिक करके प्रोजेक्ट फ़ोल्डर चुनें.
+3. Gradle Sync पूरा होने दें.
+4. अपने Android फ़ोन को कनेक्ट करें या एमुलेटर में `Run 'app'` (Shift + F10) दबाएँ.
+5. पहली बार ऐप खोलने पर सेटिंग्स में जाकर **Notification Access** परमिशन दें ताकि बैकग्राउंड पेमेंट अलर्ट काम कर सके.

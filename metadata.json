@@ -1,0 +1,6 @@
+{
+  "name": "Smart Payment Voice Alert",
+  "description": "Smart Payment Voice Alert app announces received UPI and bank payments in Hindi and English with secure notification verification and payment history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
