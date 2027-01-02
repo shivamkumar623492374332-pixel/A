@@ -100,7 +100,7 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                     senderName = sender,
                     sourceApp = appName,
                     timestamp = currentTime,
-                    isVerified = true
+                    isVerified = false
                 )
             )
         }
