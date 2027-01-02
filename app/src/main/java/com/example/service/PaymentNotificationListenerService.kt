@@ -4,9 +4,6 @@ import android.app.Notification
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -48,9 +45,8 @@ class PaymentNotificationListenerService : NotificationListenerService() {
 
         val packageName = sbn.packageName
         val appName = getFriendlyAppName(packageName)
-        if (appName == null) return // Not a recognized payment app
+        if (appName == null) return
 
-        // Check if user enabled this specific app in settings
         val isAppEnabled = when (appName) {
             "Google Pay" -> sharedPreferences.getBoolean("gpay_enabled", true)
             "PhonePe" -> sharedPreferences.getBoolean("phonepe_enabled", true)
@@ -67,50 +63,50 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
+        val fullText = "$title $text $subText".trim()
 
-        val fullText = "$title $text $subText"
-
-        // Prevent duplicate processing within 5 seconds for identical notification text
         val currentTime = System.currentTimeMillis()
-        if (fullText == lastNotificationText && (currentTime - lastNotificationTime < 5000)) {
+        if (fullText == lastNotificationText && currentTime - lastNotificationTime < 5000) {
             Log.d("PaymentListener", "Duplicate notification ignored.")
             return
         }
 
         Log.d("PaymentListener", "Notification from $appName: $fullText")
 
-        // Parse amount and verify payment keywords (received / credited / प्राप्त)
-        if (isPaymentReceivedNotification(fullText)) {
-            val amount = extractAmount(fullText)
-            if (amount > 0.0) {
-                lastNotificationText = fullText
-                lastNotificationTime = currentTime
+        // Only announce clear incoming/credited payments; never treat a generic "paid"
+        // or "successful" outgoing-payment notification as money received.
+        if (!isPaymentReceivedNotification(fullText)) return
 
-                val sender = extractSender(title, text)
-                val language = resolveLanguageForNotification()
-                val speechRate = sharedPreferences.getFloat("speech_rate", 1.0f)
-                val pitch = sharedPreferences.getFloat("pitch", 1.0f)
-
-                Log.d("PaymentListener", "Verified Genuine Payment: ₹$amount from $sender via $appName [Language: $language]")
-
-                // Save to Room DB
-                serviceScope.launch {
-                    repository.insert(
-                        PaymentEntity(
-                            amount = amount,
-                            senderName = sender,
-                            sourceApp = appName,
-                            timestamp = currentTime,
-                            isVerified = true
-                        )
-                    )
-                }
-
-                // Vibrate & Speak
-                vibrateDevice()
-                ttsManager?.speak(amount, sender, language, speechRate, pitch)
-            }
+        val amount = extractAmount(fullText)
+        if (amount <= 0.0) {
+            Log.d("PaymentListener", "Incoming payment keyword found, but no valid amount was parsed.")
+            return
         }
+
+        lastNotificationText = fullText
+        lastNotificationTime = currentTime
+
+        val sender = extractSender(title, text)
+        val language = resolveLanguageForNotification()
+        val speechRate = sharedPreferences.getFloat("speech_rate", 1.0f)
+        val pitch = sharedPreferences.getFloat("pitch", 1.0f)
+
+        Log.d("PaymentListener", "Incoming payment detected: ₹$amount from $sender via $appName [Language: $language]")
+
+        serviceScope.launch {
+            repository.insert(
+                PaymentEntity(
+                    amount = amount,
+                    senderName = sender,
+                    sourceApp = appName,
+                    timestamp = currentTime,
+                    isVerified = true
+                )
+            )
+        }
+
+        vibrateDevice()
+        ttsManager?.speak(amount, sender, language, speechRate, pitch)
     }
 
     private fun resolveLanguageForNotification(): String {
@@ -123,26 +119,32 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                 resources.configuration.locale
             } ?: Locale.getDefault()
             val sysLang = sysLocale.language.lowercase()
-            if (sysLang == "hi" || sysLang.startsWith("hi")) {
-                "hi"
-            } else if (sysLang == "en") {
-                "en"
-            } else if (sysLocale.country.equals("IN", ignoreCase = true)) {
-                "hi"
-            } else {
-                "en"
-            }
+            if (sysLang == "hi") "hi"
+            else if (sysLang == "en") "en"
+            else if (sysLocale.country.equals("IN", ignoreCase = true)) "hi"
+            else "en"
         } else {
             sharedPreferences.getString("app_language", "hi") ?: "hi"
         }
     }
 
     private fun isPaymentReceivedNotification(text: String): Boolean {
-        val t = text.lowercase()
-        val hasKeyword = t.contains("received") || t.contains("credited") || t.contains("paid") ||
-                t.contains("प्राप्त") || t.contains("सफलतापूर्वक") || t.contains("deposit") || t.contains("account credited")
-        val hasMoney = t.contains("₹") || t.contains("rs") || t.contains("inr") || t.contains("रुपये")
-        return hasKeyword && hasMoney
+        val t = text.lowercase(Locale.ROOT)
+
+        val hasIncomingKeyword = listOf(
+            "received", "credited", "credit to", "deposit",
+            "प्राप्त", "जमा हुआ", "जमा हुए", "जमा किए"
+        ).any { t.contains(it) }
+
+        val hasOutgoingKeyword = listOf(
+            "paid", "sent", "debited", "withdrawn", "payment to",
+            "भेजा", "भेजे", "भुगतान किया", "निकासी", "कटौती"
+        ).any { t.contains(it) }
+
+        val hasMoney = t.contains("₹") || t.contains("rs") ||
+            t.contains("inr") || t.contains("रुपये")
+
+        return hasIncomingKeyword && !hasOutgoingKeyword && hasMoney
     }
 
     private fun extractAmount(text: String): Double {
@@ -156,19 +158,21 @@ class PaymentNotificationListenerService : NotificationListenerService() {
             if (matcher.find()) {
                 val matchStr = matcher.group(1)?.replace(",", "") ?: ""
                 val amount = matchStr.toDoubleOrNull()
-                if (amount != null && amount > 0) {
-                    return amount
-                }
+                if (amount != null && amount > 0) return amount
             }
         }
         return 0.0
     }
 
     private fun extractSender(title: String, text: String): String {
-        if (title.isNotBlank() && !title.lowercase().contains("google pay") && !title.lowercase().contains("phonepe") && !title.lowercase().contains("paytm")) {
+        if (title.isNotBlank() &&
+            !title.lowercase().contains("google pay") &&
+            !title.lowercase().contains("phonepe") &&
+            !title.lowercase().contains("paytm")
+        ) {
             return title
         }
-        return "ग्राहकों"
+        return "ग्राहक"
     }
 
     private fun getFriendlyAppName(packageName: String): String? {
