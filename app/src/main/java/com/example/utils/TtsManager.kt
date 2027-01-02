@@ -3,87 +3,117 @@ package com.example.utils
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import java.util.ArrayDeque
 import java.util.Locale
 
 class TtsManager(context: Context, private val onInitListener: ((Boolean) -> Unit)? = null) : TextToSpeech.OnInitListener {
+    private data class PendingUtterance(
+        val text: String,
+        val locale: Locale,
+        val speechRate: Float,
+        val pitch: Float,
+        val queueMode: Int,
+        val utteranceId: String
+    )
+
     private var tts: TextToSpeech? = null
     private var isInitialized = false
+    private val pendingUtterances = ArrayDeque<PendingUtterance>()
 
     init {
-        tts = TextToSpeech(context, this)
+        tts = TextToSpeech(context.applicationContext, this)
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale("hi", "IN"))
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                Log.w("TtsManager", "Hindi language not supported, fallback to US English")
-                tts?.setLanguage(Locale.US)
-            }
             isInitialized = true
+            // Do not discard the first payment alert if it arrives while Android TTS is starting.
+            while (pendingUtterances.isNotEmpty()) {
+                speakNow(pendingUtterances.removeFirst())
+            }
             onInitListener?.invoke(true)
         } else {
             Log.e("TtsManager", "TTS Initialization failed!")
             isInitialized = false
+            pendingUtterances.clear()
             onInitListener?.invoke(false)
         }
     }
 
-    fun speak(amount: Double, sender: String = "", language: String = "hi", speechRate: Float = 1.0f, pitch: Float = 1.0f) {
+    private fun enqueueOrSpeak(utterance: PendingUtterance) {
         if (!isInitialized || tts == null) {
-            Log.w("TtsManager", "TTS not initialized yet")
+            // Keep a short bounded queue so a slow TTS engine cannot grow memory indefinitely.
+            if (pendingUtterances.size >= 10) pendingUtterances.removeFirst()
+            pendingUtterances.addLast(utterance)
+            Log.d("TtsManager", "TTS is starting; queued announcement")
             return
         }
+        speakNow(utterance)
+    }
 
-        tts?.setSpeechRate(speechRate)
-        tts?.setPitch(pitch)
+    private fun speakNow(utterance: PendingUtterance) {
+        val engine = tts ?: return
+        val languageResult = engine.setLanguage(utterance.locale)
+        if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+            languageResult == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Log.w("TtsManager", "Language unavailable: ${utterance.locale}; using default voice")
+        }
+        engine.setSpeechRate(utterance.speechRate.coerceIn(0.5f, 2.0f))
+        engine.setPitch(utterance.pitch.coerceIn(0.5f, 2.0f))
+        engine.speak(utterance.text, utterance.queueMode, null, utterance.utteranceId)
+    }
 
-        val formattedAmount = if (amount % 1.0 == 0.0) amount.toInt().toString() else amount.toString()
-
-        val textToSpeak = when (language) {
-            "en" -> {
-                tts?.setLanguage(Locale.US)
-                if (sender.isNotBlank()) {
-                    "Received $formattedAmount rupees from $sender"
-                } else {
-                    "Received $formattedAmount rupees"
-                }
-            }
-            else -> {
-                tts?.setLanguage(Locale("hi", "IN"))
-                if (sender.isNotBlank()) {
-                    "आपको $sender से $formattedAmount रुपये प्राप्त हुए"
-                } else {
-                    "आपको $formattedAmount रुपये प्राप्त हुए"
-                }
-            }
+    fun speak(amount: Double, sender: String = "", language: String = "hi", speechRate: Float = 1.0f, pitch: Float = 1.0f) {
+        val formattedAmount = if (amount % 1.0 == 0.0) amount.toLong().toString() else amount.toString()
+        val locale = if (language == "en") Locale.US else Locale("hi", "IN")
+        val textToSpeak = if (language == "en") {
+            if (sender.isNotBlank()) "Received $formattedAmount rupees from $sender"
+            else "Received $formattedAmount rupees"
+        } else {
+            if (sender.isNotBlank()) "आपको $sender से $formattedAmount रुपये प्राप्त हुए"
+            else "आपको $formattedAmount रुपये प्राप्त हुए"
         }
 
-        tts?.speak(textToSpeak, TextToSpeech.QUEUE_ADD, null, "PaymentAlertID_${System.currentTimeMillis()}")
+        enqueueOrSpeak(
+            PendingUtterance(
+                textToSpeak, locale, speechRate, pitch,
+                TextToSpeech.QUEUE_ADD, "PaymentAlertID_${System.currentTimeMillis()}"
+            )
+        )
     }
 
     fun speakTestPayment(amount: Double, language: String = "hi") {
-        if (!isInitialized || tts == null) return
-        val formattedAmount = if (amount % 1.0 == 0.0) amount.toInt().toString() else amount.toString()
-        val textToSpeak = when (language) {
-            "en" -> "This is a test payment. Received $formattedAmount rupees."
-            else -> "यह एक टेस्ट भुगतान है। आपको $formattedAmount रुपये प्राप्त हुए।"
+        val formattedAmount = if (amount % 1.0 == 0.0) amount.toLong().toString() else amount.toString()
+        val isEnglish = language == "en"
+        val textToSpeak = if (isEnglish) {
+            "This is a test payment. Received $formattedAmount rupees."
+        } else {
+            "यह एक टेस्ट भुगतान है। आपको $formattedAmount रुपये प्राप्त हुए।"
         }
-        tts?.setLanguage(if (language == "en") Locale.US else Locale("hi", "IN"))
-        tts?.speak(textToSpeak, TextToSpeech.QUEUE_ADD, null, "TestPaymentID_${System.currentTimeMillis()}")
+        enqueueOrSpeak(
+            PendingUtterance(
+                textToSpeak, if (isEnglish) Locale.US else Locale("hi", "IN"),
+                1.0f, 1.0f, TextToSpeech.QUEUE_ADD,
+                "TestPaymentID_${System.currentTimeMillis()}"
+            )
+        )
     }
 
     fun speakLanguageConfirmation(language: String, speechRate: Float = 1.0f, pitch: Float = 1.0f) {
-        if (!isInitialized || tts == null) return
-        tts?.setSpeechRate(speechRate)
-        tts?.setPitch(pitch)
-        val (textToSpeak, locale) = if (language == "en") {
-            "Voice announcement language set to English" to Locale.US
+        val isEnglish = language == "en"
+        val textToSpeak = if (isEnglish) {
+            "Voice announcement language set to English"
         } else {
-            "आवाज़ की भाषा अब हिंदी है" to Locale("hi", "IN")
+            "आवाज़ की भाषा अब हिंदी है"
         }
-        tts?.setLanguage(locale)
-        tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "LangSwitch_${System.currentTimeMillis()}")
+        enqueueOrSpeak(
+            PendingUtterance(
+                textToSpeak, if (isEnglish) Locale.US else Locale("hi", "IN"),
+                speechRate, pitch, TextToSpeech.QUEUE_FLUSH,
+                "LangSwitch_${System.currentTimeMillis()}"
+            )
+        )
     }
 
     fun testSpeech(language: String = "hi") {
@@ -92,6 +122,7 @@ class TtsManager(context: Context, private val onInitListener: ((Boolean) -> Uni
     }
 
     fun shutdown() {
+        pendingUtterances.clear()
         tts?.stop()
         tts?.shutdown()
         tts = null
